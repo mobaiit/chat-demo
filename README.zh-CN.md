@@ -25,7 +25,7 @@ pnpm dev
 pnpm build
 ```
 
-产物位于 `dist/`，可部署到静态服务器，也可直接打开 `dist/index.html`。直接打开时，浏览器和 API 服务需允许 `file://` 页面的存储与跨域请求。
+`pnpm build` 通过 [scripts/build.mjs](scripts/build.mjs) 调用 rspack，可在 Windows、macOS 和 Linux 上直接运行。产物位于 `dist/`，可部署到静态服务器，也可直接打开 `dist/index.html`。直接打开时，浏览器和 API 服务需允许 `file://` 页面的存储与跨域请求。
 
 ## 功能
 
