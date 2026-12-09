@@ -1,7 +1,12 @@
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
-import { ApiError, streamMessage } from '../api/client.js'
+import {
+  ApiError,
+  streamAnthropicProvider,
+  streamMessage,
+  streamOpenAiProvider,
+} from '../api/client.js'
 import type { ChatModel, CreateMessageRequest } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -11,7 +16,8 @@ import {
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
-import { useSettings } from '../settings.js'
+import { smoothDeltas } from '../api/smooth.js'
+import { DEFAULT_DEEPSEEK_MODEL, type Locale, useSettings } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -22,10 +28,12 @@ import {
   prepareDraftMessage,
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
+import { buildProviderMessages, type ProviderMessage } from './providerMessages.js'
 import {
   applyEvent,
   canContinueReply,
   getContextRounds,
+  getReplyText,
   settleReply,
   toRequestMessages,
 } from './reply.js'
@@ -40,9 +48,38 @@ import {
 } from './types.js'
 
 /** deepseek-flash 同时支持深度思考与图片输入 */
-const MODEL: ChatModel = 'deepseek-flash'
+const MODEL: ChatModel = DEFAULT_DEEPSEEK_MODEL
 /** 所有生成请求统一携带的助手身份说明 */
 const SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。'
+/** 思考语言跟随界面语言。 */
+const thinkingLanguage = (locale: Locale) =>
+  locale === 'zh-CN' ? 'Simplified Chinese (简体中文)' : 'English'
+/**
+ * kiro-rs 等兼容接口让模型把思考写在 <thinking> 标签里，所以直接点明标签。
+ * 只写在系统提示词里时，搜索前的第一句仍常是英文，因此在提问末尾再提醒一次。
+ */
+const providerSystemPrompt = (locale: Locale) =>
+  `Language policy: everything you write inside <thinking></thinking> tags must be in ${thinkingLanguage(locale)}, including the very first sentence and any notes before tool calls.${locale === 'zh-CN' ? ' Never think in English.' : ''} Your final reply should use the language of the user's message.`
+const withThinkingReminder = (messages: ProviderMessage[], locale: Locale): ProviderMessage[] => {
+  let index = messages.length - 1
+  while (index >= 0 && messages[index].role !== 'user') {
+    index--
+  }
+  if (index < 0) {
+    return messages
+  }
+  const reminder = `(Write the <thinking> section in ${thinkingLanguage(locale)}.)`
+  const { content } = messages[index]
+  const next = [...messages]
+  next[index] = {
+    role: 'user',
+    content:
+      typeof content === 'string'
+        ? `${content}\n\n${reminder}`
+        : [...content, { type: 'text', text: reminder }],
+  }
+  return next
+}
 /** 保留最近打开的详情；当前会话、生成中及尚未成功保存的会话不淘汰。 */
 const SESSION_CACHE_LIMIT = 5
 /** 安全审核固定开启，所有请求都走扩展模式 */
@@ -262,14 +299,18 @@ export const bindChatPersistence = () => {
 
 /** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
 const createReply = (): AssistantMessage => {
-  const { thinking, search } = useSettings.getState()
+  const { thinking, search, activeProviderId, deepseekModel, providers } = useSettings.getState()
+  const provider = providers.find((item) => item.id === activeProviderId)
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
-    model: MODEL,
-    thinking,
-    search,
+    model: provider ? provider.model : deepseekModel || MODEL,
+    providerId: provider?.id,
+    thinking: provider
+      ? !!provider.reasoning && provider.reasoning !== 'off' && provider.thinkingEnabled !== false
+      : thinking,
+    search: provider ? !!provider.webSearch : search,
     prefix: true,
     status: 'pending',
     blocks: [],
@@ -710,6 +751,7 @@ export const continueReply = (sessionId: string, messageId: string) => {
     question?.role !== 'user' ||
     previous?.role !== 'assistant' ||
     previous.id !== messageId ||
+    previous.providerId ||
     !canContinueReply(previous)
   ) {
     return
@@ -719,6 +761,7 @@ export const continueReply = (sessionId: string, messageId: string) => {
     ...previous,
     // 未记录请求配置的回复，续写时使用默认模型和当前开关。
     model: previous.model ?? MODEL,
+    providerId: previous.providerId,
     thinking: previous.thinking ?? thinking,
     search: previous.search ?? search,
     status: 'pending',
@@ -1005,7 +1048,16 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       let preparing = true
       let receivedContent = false
       try {
-        const prepared = await prepareFiles(sessionId, request, controller.signal)
+        const provider = initial.providerId
+          ? useSettings.getState().providers.find((item) => item.id === initial.providerId)
+          : undefined
+        if (initial.providerId && !provider) {
+          preparing = false
+          throw new ApiError('protocol', { key: 'providerMissing' })
+        }
+        const prepared = provider
+          ? request
+          : await prepareFiles(sessionId, request, controller.signal)
         preparing = false
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix
@@ -1021,19 +1073,41 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           initial.thinking ?? false,
           latestReminder
         )
-        const events = streamMessage(
-          useSettings.getState().apiKey ?? '',
-          {
-            model: initial.model ?? MODEL,
-            system: SYSTEM_PROMPT,
-            messages,
-            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
-            safety_check: SAFETY_CHECK,
-            tools: serverTools(initial.search ?? false),
-            ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
-          },
-          controller.signal
-        )
+        // 只有 Claude 类接口按 <thinking> 标签输出思考，OpenAI 接口不加这段约束。
+        const thinkingPrompt = provider?.kind === 'anthropic' && !!initial.thinking
+        const body: CreateMessageRequest = {
+          model: initial.model ?? MODEL,
+          system: provider
+            ? thinkingPrompt
+              ? providerSystemPrompt(useSettings.getState().locale)
+              : ''
+            : SYSTEM_PROMPT,
+          messages,
+          thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+          safety_check: SAFETY_CHECK,
+          tools: provider ? [] : serverTools(initial.search ?? false),
+          ...(!provider && titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+        }
+        const builtMessages = provider
+          ? await buildProviderMessages(
+              provider,
+              prepared.history,
+              prepared.question,
+              prepared.prefix,
+              new Map((pendingFiles.get(sessionId) ?? []).map((file) => [file.id, file.blob]))
+            )
+          : []
+        const providerMessages = thinkingPrompt
+          ? withThinkingReminder(builtMessages, useSettings.getState().locale)
+          : builtMessages
+        const events = provider
+          ? smoothDeltas(
+              provider.kind === 'anthropic'
+                ? streamAnthropicProvider(provider, body, providerMessages, controller.signal)
+                : streamOpenAiProvider(provider, body, providerMessages, controller.signal),
+              controller.signal
+            )
+          : streamMessage(useSettings.getState().apiKey ?? '', body, controller.signal)
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {
           receivedContent ||= event.type === 'content_block_start'
@@ -1056,7 +1130,32 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             frame ||= requestAnimationFrame(flush)
           }
         }
+        if (provider?.kind === 'anthropic') {
+          reply = {
+            ...reply,
+            blocks: reply.blocks.filter(
+              (block) => block.type !== 'text' || !/^[.。…\s]+$/.test(block.text)
+            ),
+          }
+        }
+        if (
+          provider?.kind === 'anthropic' &&
+          !getReplyText(reply).trim() &&
+          reply.blocks.some((block) => block.type === 'thinking')
+        ) {
+          throw new ApiError('protocol', 'The provider returned thinking without a final answer')
+        }
         reply = settleReply(reply, 'done', Date.now())
+        if (provider && !getSession(sessionId)?.title && prepared.question.content.trim()) {
+          updateSession(sessionId, (session) =>
+            session.title
+              ? session
+              : {
+                  ...session,
+                  title: prepared.question.content.trim().slice(0, 40),
+                }
+          )
+        }
         break
       } catch (error) {
         if (controller.signal.aborted) {
@@ -1074,6 +1173,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         }
         // 附件失效：重新补传后重发。收到过内容块（含丢弃的客户端工具）后不自动重发。
         if (
+          !initial.providerId &&
           attempt < FILE_RETRY_LIMIT &&
           !receivedContent &&
           reuploadInvalidatedFiles(sessionId, request, error)

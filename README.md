@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A static chat demo powered by the DeepSeek API. No application backend is required: the browser connects directly to the configured API service.
+A static chat demo supporting DeepSeek, OpenAI, and Anthropic style APIs. No application backend is required: the browser connects directly to the configured API service.
 
 You can [try the app online](https://deepseek-ai.github.io/chat-demo/) or download the archive from [Releases](https://github.com/deepseek-ai/deepseek-chat-demo/releases), extract it, and double-click `index.html` to use it locally without installation or a build. Enter your API key in Settings before your first chat.
 
@@ -29,15 +29,28 @@ The output is written to `dist/`. Deploy it to a static web server or open `dist
 
 ## Features
 
+- Add, edit, and remove multiple providers in Settings → Providers. Switch providers, models, and reasoning effort from the bottom row of the chat composer.
 - Multiple conversations with automatic titles, renaming, and deletion; edit prompts, regenerate replies, and switch between message branches.
 - Streaming replies, deep thinking, smart search, link reading, and source citations; stop generation or continue eligible replies.
 - Upload, paste, or drag and drop attachments; use voice input and read replies aloud. A live audio spectrum appears in the first row of the input area while recording on mobile.
 - Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams.
 - Simplified Chinese and English, light and dark themes, mobile layouts, location settings, and chat history import and export.
 
+## Providers
+
+Add providers in Settings → Providers. The DeepSeek API key and model are also set there.
+
+- API type: Anthropic (Messages API) or OpenAI (Chat Completions, with an optional Responses API mode).
+- API base URL: include `/v1`, for example `https://api.anthropic.com/v1`. When editing, leave the API key empty to keep the saved key.
+- Model: select Refresh models to fetch the list from `/models`, or enter a model ID.
+- Reasoning effort: Anthropic sends `thinking.type=adaptive` and `output_config.effort`; OpenAI sends `reasoning_effort`, or `reasoning.effort` with the Responses API. Choosing off sends no reasoning parameters.
+- Smart search: with Anthropic, the model calls a search tool when needed, and the search runs through the same provider's web search tool. OpenAI requires the Responses API.
+
+Images, PDFs, and plain-text attachments are sent inline to custom providers, up to 10 MB per file. Voice input, read-aloud, link reading, and continue generation remain DeepSeek features. Browser requests to custom endpoints require cross-origin access from this page; support for thinking, search, and other parameters depends on the API's actual responses.
+
 ## Data and storage
 
-Your API key and settings are stored in the browser's localStorage. Conversations and original attachments are stored in IndexedDB. Local data is isolated by browser profile and site origin. Sending messages, uploading attachments, and using speech features sends the relevant content to the configured API service.
+API keys (including custom provider keys) and settings are stored in the browser's localStorage. Conversations and original attachments are stored in IndexedDB. Local data is isolated by browser profile and site origin. Sending messages, uploading attachments, and using speech features sends the relevant content to the configured API service.
 
 History import and export in Settings use ZIP archives. After confirmation and successful validation, importing replaces all local conversations and attachments. Exports include conversations and locally available original images, but exclude API keys, settings, and original non-image attachments. See the [history import/export documentation (Chinese)](src/services/chat/history/README.md) for the archive format and preservation details.
 

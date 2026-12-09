@@ -7,9 +7,12 @@ import {
   resolveMimeType,
   uploadAttachment,
   validateFiles,
+  MAX_COUNT,
   type UploadTask,
 } from '../attachments.js'
 import type { FileAttachment } from './types.js'
+import { useSettings } from '../settings.js'
+import { validateProviderFiles } from './providerMessages.js'
 
 export type DraftAttachment = {
   /** 本地标识，也是 IndexedDB 原件与上传任务的 key */
@@ -65,7 +68,15 @@ export const addDraftFiles = (
   if (files.length === 0) {
     return null
   }
-  const error = validateFiles(files, getDraft(sessionId).attachments.length)
+  const local = useSettings.getState().activeProviderId !== 'deepseek'
+  const providerError = local ? validateProviderFiles(files) : null
+  const error: TranslationMessage | null = local
+    ? providerError
+      ? { key: providerError }
+      : getDraft(sessionId).attachments.length + files.length > MAX_COUNT
+        ? { key: 'uploadMaxFiles', params: { count: MAX_COUNT } }
+        : null
+    : validateFiles(files, getDraft(sessionId).attachments.length)
   if (error) {
     return error
   }
@@ -77,7 +88,9 @@ export const addDraftFiles = (
     })
   )
   updateDraft(sessionId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...added] }))
-  added.forEach((attachment) => upload(attachment, apiKey))
+  if (useSettings.getState().activeProviderId === 'deepseek') {
+    added.forEach((attachment) => upload(attachment, apiKey))
+  }
   return null
 }
 
@@ -87,7 +100,7 @@ export const retryDraftAttachment = (
   apiKey: string
 ) => {
   const attachment = getDraft(sessionId).attachments.find((item) => item.id === attachmentId)
-  if (attachment) {
+  if (attachment && useSettings.getState().activeProviderId === 'deepseek') {
     upload(attachment, apiKey)
   }
 }
@@ -101,12 +114,13 @@ export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTa
   const files: (FileAttachment & { serverId: string; blob: Blob })[] = []
   for (const attachment of draft.attachments) {
     const task = tasks[attachment.id]
-    if (task?.status !== 'done' || !task.serverId) {
+    const local = useSettings.getState().activeProviderId !== 'deepseek'
+    if (!local && (task?.status !== 'done' || !task.serverId)) {
       return null
     }
     files.push({
       id: attachment.id,
-      serverId: task.serverId,
+      serverId: task?.status === 'done' ? task.serverId : '',
       name: attachment.file.name,
       size: attachment.file.size,
       isImage: attachment.isImage,

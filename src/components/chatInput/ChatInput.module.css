@@ -237,6 +237,7 @@
 
 .functionRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 4px;
@@ -245,14 +246,111 @@
 
 .toggles {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.collapsedToggles .toggleLabel {
-  display: none;
+.providerSelect,
+.modelSelect select {
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.providerSelect {
+  width: 104px;
+  min-width: 88px;
+}
+
+.modelSelect {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: min(280px, 40vw);
+}
+
+.modelSelect select,
+.modelSizer {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.modelSelect select {
+  width: 100%;
+}
+
+.modelSizer {
+  box-sizing: border-box;
+  padding: 0 32px 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.thinkingControl {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 34px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  overflow: hidden;
+}
+
+.thinkingControlActive {
+  border-color: var(--dsw-alias-button-ghost-active-border);
+  color: var(--dsw-alias-brand-text);
+  background: var(--dsw-alias-button-ghost-active-fill);
+}
+
+.thinkingButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reasonSelect {
+  box-sizing: border-box;
+  width: 72px;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.providerSelect:focus-visible,
+.modelSelect select:focus-visible,
+.reasonSelect:focus-visible,
+.thinkingButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-button-primary-fill);
+  outline-offset: -2px;
 }
 
 .toggle {

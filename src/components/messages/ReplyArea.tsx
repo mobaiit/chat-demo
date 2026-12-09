@@ -73,8 +73,15 @@ export const ReplyArea = memo(function ReplyArea({
   }
   // 未记录请求开关时，按是否有思考内容显示标题。
   const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
-  const title = thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
-  const stopped = !streaming && !hasResponse
+  const title = thinking
+    ? getAreaTitle(
+        view,
+        streaming,
+        Date.now(),
+        hasResponse || (!streaming && message.status !== 'stopped')
+      )
+    : null
+  const stopped = message.status === 'stopped' && !hasResponse
   return (
     <div className={styles.area}>
       {title ? (

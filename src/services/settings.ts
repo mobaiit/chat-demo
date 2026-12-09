@@ -7,9 +7,54 @@ export type Locale = 'zh-CN' | 'en-US'
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
+export type ProviderKind = 'openai' | 'anthropic'
+export type LlmProvider = {
+  id: string
+  kind: ProviderKind
+  name: string
+  baseUrl: string
+  apiKey: string
+  models: string[]
+  model: string
+  apiMode?: 'chat' | 'responses'
+  reasoning?: string
+  thinkingEnabled?: boolean
+  webSearch?: boolean
+}
+
+export const providerReasoningOptions = (kind: ProviderKind) =>
+  (kind === 'anthropic'
+    ? ['low', 'medium', 'high', 'max']
+    : ['low', 'medium', 'high', 'xhigh']
+  ).map((level) => ({ value: kind === 'anthropic' ? `adaptive:${level}` : level, label: level }))
+
+export const normalizeProviderReasoning = (kind: ProviderKind, value: unknown): string => {
+  if (value === 'off' || typeof value !== 'string') {
+    return 'off'
+  }
+  const level = value.split(':').at(-1)
+  return providerReasoningOptions(kind).find((option) => option.label === level)?.value ?? 'off'
+}
+
+export const anthropicReasoningParams = (value: string) => {
+  return {
+    thinking: { type: 'adaptive' },
+    output_config: {
+      effort: normalizeProviderReasoning('anthropic', value).split(':')[1] || 'high',
+    },
+  }
+}
+
+export const DEEPSEEK_PROVIDER_ID = 'deepseek'
+export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-flash'
+
 /** 本机设置，存 localStorage：API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
 type Settings = {
   apiKey: string | null
+  providers: LlmProvider[]
+  activeProviderId: string
+  deepseekModel: string
+  deepseekModels: string[]
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -21,6 +66,10 @@ type Settings = {
 
 const KEYS = {
   apiKey: 'chat-demo:api-key',
+  providers: 'chat-demo:llm-providers',
+  activeProviderId: 'chat-demo:active-provider',
+  deepseekModel: 'chat-demo:deepseek-model',
+  deepseekModels: 'chat-demo:deepseek-models',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -87,8 +136,74 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
+const readModels = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? [
+        ...new Set(
+          value.filter((item): item is string => typeof item === 'string' && !!item.trim())
+        ),
+      ]
+    : []
+
+const initialProviders = (): LlmProvider[] => {
+  try {
+    const saved: unknown = JSON.parse(read(KEYS.providers) ?? '[]')
+    if (!Array.isArray(saved)) {
+      return []
+    }
+    return saved.flatMap((item): LlmProvider[] => {
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        typeof item.id !== 'string' ||
+        (item.kind !== 'openai' && item.kind !== 'anthropic') ||
+        typeof item.name !== 'string' ||
+        typeof item.baseUrl !== 'string' ||
+        typeof item.apiKey !== 'string'
+      ) {
+        return []
+      }
+      return [
+        {
+          id: item.id,
+          kind: item.kind,
+          name: item.name,
+          baseUrl: item.baseUrl,
+          apiKey: item.apiKey,
+          models: readModels(item.models),
+          model: typeof item.model === 'string' ? item.model : '',
+          apiMode: item.apiMode === 'responses' ? 'responses' : 'chat',
+          reasoning: normalizeProviderReasoning(item.kind, item.reasoning),
+          thinkingEnabled: item.thinkingEnabled !== false,
+          webSearch: item.webSearch === true,
+        },
+      ]
+    })
+  } catch {
+    return []
+  }
+}
+
+const providers = initialProviders()
+const savedProviderId = read(KEYS.activeProviderId) ?? DEEPSEEK_PROVIDER_ID
+const initialDeepseekModels = (() => {
+  try {
+    return readModels(JSON.parse(read(KEYS.deepseekModels) ?? '[]'))
+  } catch {
+    return []
+  }
+})()
+
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
+  providers,
+  activeProviderId:
+    savedProviderId === DEEPSEEK_PROVIDER_ID ||
+    providers.some((item) => item.id === savedProviderId)
+      ? savedProviderId
+      : DEEPSEEK_PROVIDER_ID,
+  deepseekModel: read(KEYS.deepseekModel) || DEFAULT_DEEPSEEK_MODEL,
+  deepseekModels: initialDeepseekModels,
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -122,6 +237,58 @@ export const setTtsVoice = (ttsVoice: TtsVoice) => {
 export const setApiKey = (apiKey: string | null) => {
   write(KEYS.apiKey, apiKey)
   useSettings.setState({ apiKey })
+}
+
+export const saveProvider = (provider: LlmProvider) => {
+  provider = {
+    ...provider,
+    reasoning: normalizeProviderReasoning(provider.kind, provider.reasoning),
+  }
+  const current = useSettings.getState().providers
+  const providers = current.some((item) => item.id === provider.id)
+    ? current.map((item) => (item.id === provider.id ? provider : item))
+    : [...current, provider]
+  write(KEYS.providers, JSON.stringify(providers))
+  useSettings.setState({ providers })
+}
+
+export const removeProvider = (id: string) => {
+  const providers = useSettings.getState().providers.filter((item) => item.id !== id)
+  write(KEYS.providers, JSON.stringify(providers))
+  const activeProviderId =
+    useSettings.getState().activeProviderId === id
+      ? DEEPSEEK_PROVIDER_ID
+      : useSettings.getState().activeProviderId
+  write(KEYS.activeProviderId, activeProviderId)
+  useSettings.setState({ providers, activeProviderId })
+}
+
+export const setActiveProvider = (activeProviderId: string) => {
+  if (
+    activeProviderId !== DEEPSEEK_PROVIDER_ID &&
+    !useSettings.getState().providers.some((item) => item.id === activeProviderId)
+  ) {
+    return
+  }
+  write(KEYS.activeProviderId, activeProviderId)
+  useSettings.setState({ activeProviderId })
+}
+
+export const setProviderModel = (id: string, model: string) => {
+  if (id === DEEPSEEK_PROVIDER_ID) {
+    write(KEYS.deepseekModel, model)
+    useSettings.setState({ deepseekModel: model })
+    return
+  }
+  const provider = useSettings.getState().providers.find((item) => item.id === id)
+  if (provider) {
+    saveProvider({ ...provider, model })
+  }
+}
+
+export const setDeepseekModels = (models: string[]) => {
+  write(KEYS.deepseekModels, JSON.stringify(models))
+  useSettings.setState({ deepseekModels: models })
 }
 
 export const setThinking = (thinking: boolean) => {

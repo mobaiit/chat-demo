@@ -1,5 +1,12 @@
 declare const styles: {
   readonly "wrapper": string;
+  readonly "providerSelect": string;
+  readonly "modelSelect": string;
+  readonly "modelSizer": string;
+  readonly "reasonSelect": string;
+  readonly "thinkingControl": string;
+  readonly "thinkingControlActive": string;
+  readonly "thinkingButton": string;
   readonly "session": string;
   readonly "home": string;
   readonly "attachments": string;
@@ -13,7 +20,6 @@ declare const styles: {
   readonly "mirror": string;
   readonly "functionRow": string;
   readonly "toggles": string;
-  readonly "collapsedToggles": string;
   readonly "toggleLabel": string;
   readonly "toggle": string;
   readonly "selected": string;

@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef } from 'react'
 import {
   IconGlobeLanguageOutline14,
   IconPaperclipOutline16,
@@ -7,7 +7,16 @@ import {
   IconStopFill16,
   IconThinkOutline14,
 } from '../base/icons.js'
-import { setSearch, setThinking, useSettings } from '../../services/settings.js'
+import {
+  DEEPSEEK_PROVIDER_ID,
+  providerReasoningOptions,
+  saveProvider,
+  setActiveProvider,
+  setProviderModel,
+  setSearch,
+  setThinking,
+  useSettings,
+} from '../../services/settings.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -27,6 +36,7 @@ import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads } from '../../services/attachments.js'
+import { providerAccept, validateProviderFiles } from '../../services/chat/providerMessages.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
@@ -53,28 +63,47 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  const deepseekActive = useSettings((state) => state.activeProviderId === DEEPSEEK_PROVIDER_ID)
+  const activeProviderId = useSettings((state) => state.activeProviderId)
+  const providers = useSettings((state) => state.providers)
+  const deepseekModel = useSettings((state) => state.deepseekModel)
+  const deepseekModels = useSettings((state) => state.deepseekModels)
+  const activeProvider = providers.find((item) => item.id === activeProviderId)
+  const providerThinking =
+    !!activeProvider?.reasoning &&
+    activeProvider.reasoning !== 'off' &&
+    activeProvider.thinkingEnabled !== false
+  const currentModel = activeProvider?.model ?? deepseekModel
+  const availableModels =
+    activeProvider?.models ??
+    (deepseekModels.length ? deepseekModels : ['deepseek-flash', 'deepseek-v4-pro'])
+  const modelOptions =
+    currentModel && !availableModels.includes(currentModel)
+      ? [currentModel, ...availableModels]
+      : availableModels
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const togglesRef = useRef<HTMLDivElement>(null)
 
-  useLayoutEffect(() => {
-    const toggles = togglesRef.current
-    if (!toggles) {
+  useEffect(() => {
+    if (!deepseekActive) {
       return
     }
-
-    const updateLabels = () => {
-      toggles.classList.remove(styles.collapsedToggles)
-      toggles.classList.toggle(styles.collapsedToggles, toggles.scrollWidth > toggles.clientWidth)
+    const tasks = useUploads.getState().tasks
+    for (const attachment of attachments) {
+      if (!tasks[attachment.id]) {
+        retryDraftAttachment(sessionId, attachment.id, useSettings.getState().apiKey ?? '')
+      }
     }
-
-    updateLabels()
-    const observer = new ResizeObserver(updateLabels)
-    observer.observe(toggles)
-    return () => observer.disconnect()
-  }, [t])
+  }, [attachments, deepseekActive, sessionId])
 
   const acceptFiles = (files: File[]) => {
+    if (!deepseekActive) {
+      const error = validateProviderFiles(files)
+      if (error) {
+        showToast({ key: error, type: 'error' })
+        return
+      }
+    }
     if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
       return
     }
@@ -200,37 +229,144 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}
-        <div ref={togglesRef} className={styles.toggles}>
-          <Tooltip content={t('deactivatedThinkTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, thinking && styles.selected)}
-              aria-label={t('thinkingSwitch')}
-              aria-pressed={thinking}
-              onClick={() => setThinking(!thinking)}
+        <div className={styles.toggles}>
+          <select
+            className={styles.providerSelect}
+            aria-label={t('providerHeading')}
+            value={activeProviderId}
+            onChange={(event) => setActiveProvider(event.target.value)}
+          >
+            <option value={DEEPSEEK_PROVIDER_ID}>DeepSeek</option>
+            {providers.map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.name}
+              </option>
+            ))}
+          </select>
+          <span className={styles.modelSelect}>
+            <span className={styles.modelSizer} aria-hidden="true">
+              {currentModel || t('providerChooseModel')}
+            </span>
+            <select
+              aria-label={t('providerModel')}
+              value={currentModel}
+              onChange={(event) => setProviderModel(activeProviderId, event.target.value)}
             >
-              <IconThinkOutline14 />
-              <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
-            </button>
-          </Tooltip>
-          <Tooltip content={t('deactivatedSearchTooltip')}>
+              {!currentModel ? <option value="">{t('providerChooseModel')}</option> : null}
+              {modelOptions.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </span>
+          {deepseekActive ? (
+            <Tooltip content={t('deactivatedThinkTooltip')}>
+              <button
+                type="button"
+                className={clsx(styles.toggle, thinking && styles.selected)}
+                aria-label={t('thinkingSwitch')}
+                aria-pressed={thinking}
+                onClick={() => setThinking(!thinking)}
+              >
+                <IconThinkOutline14 />
+                <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
+              </button>
+            </Tooltip>
+          ) : null}
+          {activeProvider ? (
+            <div
+              className={clsx(
+                styles.thinkingControl,
+                providerThinking && styles.thinkingControlActive
+              )}
+            >
+              <button
+                type="button"
+                className={styles.thinkingButton}
+                aria-label={t('thinkingSwitch')}
+                aria-pressed={providerThinking}
+                onClick={() =>
+                  saveProvider({
+                    ...activeProvider,
+                    reasoning:
+                      !activeProvider.reasoning || activeProvider.reasoning === 'off'
+                        ? activeProvider.kind === 'anthropic'
+                          ? 'adaptive:high'
+                          : 'high'
+                        : activeProvider.reasoning,
+                    thinkingEnabled: !providerThinking,
+                  })
+                }
+              >
+                <IconThinkOutline14 />
+                <span>{t('thinkingSwitch')}</span>
+              </button>
+              <select
+                className={styles.reasonSelect}
+                aria-label={t('providerReasoning')}
+                value={
+                  activeProvider.reasoning && activeProvider.reasoning !== 'off'
+                    ? activeProvider.reasoning
+                    : activeProvider.kind === 'anthropic'
+                      ? 'adaptive:high'
+                      : 'high'
+                }
+                onChange={(event) =>
+                  saveProvider({
+                    ...activeProvider,
+                    reasoning: event.target.value,
+                    thinkingEnabled: true,
+                  })
+                }
+              >
+                {providerReasoningOptions(activeProvider.kind).map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {deepseekActive ? (
+            <Tooltip content={t('deactivatedSearchTooltip')}>
+              <button
+                type="button"
+                className={clsx(styles.toggle, search && styles.selected)}
+                aria-label={t('search')}
+                aria-pressed={search}
+                onClick={() => setSearch(!search)}
+              >
+                <IconGlobeLanguageOutline14 />
+                <span className={styles.toggleLabel}>{t('search')}</span>
+              </button>
+            </Tooltip>
+          ) : null}
+          {activeProvider ? (
             <button
               type="button"
-              className={clsx(styles.toggle, search && styles.selected)}
+              className={clsx(styles.toggle, activeProvider.webSearch && styles.selected)}
               aria-label={t('search')}
-              aria-pressed={search}
-              onClick={() => setSearch(!search)}
+              aria-pressed={!!activeProvider.webSearch}
+              onClick={() =>
+                saveProvider({
+                  ...activeProvider,
+                  webSearch: !activeProvider.webSearch,
+                  ...(activeProvider.kind === 'openai' && !activeProvider.webSearch
+                    ? { apiMode: 'responses' as const }
+                    : {}),
+                })
+              }
             >
               <IconGlobeLanguageOutline14 />
               <span className={styles.toggleLabel}>{t('search')}</span>
             </button>
-          </Tooltip>
+          ) : null}
         </div>
         <div className={styles.right}>
           <VoiceButton
             status={voice.status}
-            disabled={!voice.available}
+            disabled={!voice.available || !deepseekActive}
             seconds={voice.seconds}
             onClick={() => {
               if (
@@ -254,7 +390,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             type="file"
             multiple
             hidden
-            accept={ACCEPT}
+            accept={deepseekActive ? ACCEPT : providerAccept}
             onChange={(event) => {
               acceptFiles(Array.from(event.target.files ?? []))
               event.target.value = ''

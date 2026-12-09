@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 DeepSeek API 的静态聊天示例。无需应用后端，浏览器直接请求配置的 API 服务。
+在官方demo基础上，新增OpenAI 和 Anthropic 多供应商配置兼容的静态聊天示例。无需应用后端，浏览器直接请求配置的 API 服务。
 
 点击 [在线体验](https://deepseek-ai.github.io/chat-demo/) 即可使用，也可以前往 [Releases](https://github.com/deepseek-ai/deepseek-chat-demo/releases) 下载压缩包，解压后双击 `index.html` 在本地使用，无需安装或构建。首次使用时，请在设置中填写 API Key。
 
@@ -29,15 +29,28 @@ pnpm build
 
 ## 功能
 
+- 在「设置 → 模型供应商」添加、编辑和删除多个供应商；输入框底部可快速切换供应商、模型和思考等级。
 - 多会话、自动标题、重命名与删除；编辑提问、重新生成和切换消息分支。
 - 流式回答、深度思考、智能搜索、链接阅读与来源引用；支持停止和符合条件的继续生成。
 - 附件上传、粘贴与拖拽，语音输入和回复朗读；移动端录音时输入框首行显示实时频谱。
 - Markdown、代码高亮、KaTeX 公式和 Mermaid 图表。
 - 简体中文与英文、浅色与深色主题、移动端布局、位置设置、历史导入导出。
 
+## 模型供应商
+
+在「设置 → 模型供应商」中添加供应商，DeepSeek 的 API Key 和模型也在此设置：
+
+- 接口类型：Anthropic（Messages API）或 OpenAI（Chat Completions，可选 Responses API）。
+- API 基础地址：包含 `/v1`，例如 `https://api.anthropic.com/v1`。编辑时 API Key 留空则保留原密钥。
+- 模型：点击「刷新模型」从 `/models` 获取列表，也可直接输入模型 ID。
+- 思考等级：Anthropic 发送 `thinking.type=adaptive` 和 `output_config.effort`；OpenAI 发送 `reasoning_effort`，Responses API 为 `reasoning.effort`。选择关闭时不发送思考参数。
+- 智能搜索：Anthropic 由模型按需调用搜索工具，搜索通过同一供应商的 web search 工具执行；OpenAI 需使用 Responses API。
+
+自定义供应商的图片、PDF 与纯文本附件按所选接口内联提交，每个文件不超过 10 MB。语音输入、朗读、链接阅读和继续生成仍仅适用于 DeepSeek。浏览器直连自定义地址时，该服务需允许当前网页来源的跨域请求；兼容接口是否支持思考、搜索等参数，以实际响应为准。
+
 ## 数据
 
-API Key 和设置保存在浏览器 localStorage，会话及附件原件保存在 IndexedDB，本地数据按浏览器用户配置和站点源（origin）隔离。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
+API Key（包括自定义供应商密钥）和设置保存在浏览器 localStorage，会话及附件原件保存在 IndexedDB，本地数据按浏览器用户配置和站点源（origin）隔离。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
 
 设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。格式与保留范围见[历史导入导出](src/services/chat/history/README.md)。
 

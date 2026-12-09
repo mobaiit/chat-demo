@@ -34,11 +34,12 @@ import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
 import { showToast } from '../base/toastState.js'
 import { ApiKeyConfirm, ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
+import { ProviderSettings } from './ProviderSettings.js'
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import styles from './Settings.module.css'
 
 /**
- * 设置弹窗：分「通用设置」（主题、语言、朗读音色、位置）与「数据管理」（API Key、导入、导出、删除）。
+ * 设置弹窗：分通用设置、模型供应商与数据管理。
  * 桌面端为居中弹窗、左侧导航；移动端为底部弹层、导航横排在内容上方
  */
 export const SettingsDialog = () => {
@@ -51,6 +52,11 @@ const sections: { value: SettingsSection; label: TranslationKey; icon: ReactNode
   {
     value: 'general',
     label: 'settingDialogAsideGeneralOptionLabel',
+    icon: <IconSettingsOutline16 />,
+  },
+  {
+    value: 'providers',
+    label: 'settingDialogAsideProvidersOptionLabel',
     icon: <IconSettingsOutline16 />,
   },
   { value: 'data', label: 'settingDialogAsideDataOptionLabel', icon: <IconDataOutline16 /> },
@@ -70,6 +76,7 @@ const SettingsContent = ({
   const historyDelete = useHistoryDelete()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
+  const activeProviderId = useSettings((state) => state.activeProviderId)
   return (
     <>
       <Modal
@@ -107,9 +114,16 @@ const SettingsContent = ({
               <TtsVoiceSetting />
               <LocationSetting />
             </>
+          ) : section === 'providers' ? (
+            <>
+              {activeProviderId === 'deepseek' ? <ApiKeyField editor={apiKeyEditor} /> : null}
+              <ProviderSettings />
+              {isMobile && activeProviderId === 'deepseek' ? (
+                <ApiKeyConfirm editor={apiKeyEditor} />
+              ) : null}
+            </>
           ) : (
             <>
-              <ApiKeyField editor={apiKeyEditor} />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -127,7 +141,6 @@ const SettingsContent = ({
                   </Button>
                 }
               />
-              {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
             </>
           )}
         </div>
